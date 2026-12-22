@@ -27,11 +27,12 @@ COMMON_TECH_SKILLS = [
     "Swift", "Kotlin", "Dart", "SQL", "HTML", "CSS", "Bash", "Shell", "R",
     "React", "React.js", "Next.js", "Vue", "Vue.js", "Angular", "Svelte", "Node.js", "Express",
     "FastAPI", "Django", "Flask", "Spring Boot", "ASP.NET", ".NET", "NestJS", "Laravel",
-    "GraphQL", "REST APIs", "gRPC", "Microservices", "System Design",
+    "GraphQL", "REST APIs", "RESTful APIs", "JWT", "OAuth", "gRPC", "Microservices", "System Design",
     "PostgreSQL", "MySQL", "MongoDB", "Redis", "SQLite", "Cassandra", "DynamoDB", "Elasticsearch",
     "SQLAlchemy", "Prisma", "Hibernate", "Firebase", "Supabase",
     "Docker", "Kubernetes", "AWS", "Amazon Web Services", "GCP", "Google Cloud", "Azure",
     "Terraform", "CI/CD", "GitHub Actions", "Jenkins", "Linux", "Nginx",
+    "LangChain", "OpenAI", "ChromaDB", "RAG", "LLM", "Vector Databases",
     "Kafka", "RabbitMQ", "Celery", "Pandas", "NumPy", "PyTorch", "TensorFlow", "Scikit-Learn",
     "Tailwind CSS", "Redux", "Zustand", "Jest", "Pytest", "Git"
 ]
@@ -174,13 +175,18 @@ Return ONLY a valid JSON object with the following schema:
                     continue
 
         # Dynamic skill-based generator fallback (Guarantees unique, skill-tailored questions every time)
+        last_answer = ""
+        if history:
+            last_answer = (history[-1].get("a", {}).get("answer") or "").strip()
+
         return self._generate_skill_based_question(
             skills=skills,
             role_title=role_title,
             company_name=company_name,
             difficulty=difficulty,
             history=history,
-            already_asked=already_asked
+            already_asked=already_asked,
+            last_answer=last_answer
         )
 
     def _generate_skill_based_question(
@@ -190,19 +196,46 @@ Return ONLY a valid JSON object with the following schema:
         company_name: str,
         difficulty: str,
         history: List[Dict[str, Any]],
-        already_asked: List[str]
+        already_asked: List[str],
+        last_answer: str = ""
     ) -> Dict[str, Any]:
         """
         Generates dynamic, skill-tailored interview questions progressing logically without duplicates.
         """
         question_count = len(history)
         next_id = question_count + 1
-        
-        # Select active skills for this round
-        s1 = skills[0] if len(skills) > 0 else "Software Engineering"
-        s2 = skills[1] if len(skills) > 1 else s1
-        s3 = skills[2] if len(skills) > 2 else s1
-        s4 = skills[3] if len(skills) > 3 else s2
+        normalized_asked = {q.strip().lower() for q in already_asked if q}
+
+        # Deduplicate alias variants (e.g. React + React.js, REST APIs + RESTful APIs)
+        distinct_skills = []
+        seen_canonical = set()
+        for sk in skills:
+            canon = sk.lower().replace(".js", "").replace("restful ", "rest ").strip()
+            if canon not in seen_canonical:
+                seen_canonical.add(canon)
+                distinct_skills.append(sk)
+        if not distinct_skills:
+            distinct_skills = ["Software Engineering"]
+
+        # Separate coding/architecture-capable skills from styling/tooling skills like CSS/HTML/Git
+        non_coding_skills = {"css", "html", "tailwind css", "git"}
+        coding_skills = [s for s in distinct_skills if s.lower() not in non_coding_skills] or distinct_skills
+
+        # Check if the candidate mentioned any specific skill in their previous answer
+        mentioned_skill = None
+        if last_answer:
+            ans_lower = last_answer.lower()
+            for sk in distinct_skills:
+                if sk.lower() in ans_lower:
+                    mentioned_skill = sk
+                    break
+
+        # Rotate skills systematically across questions so each question covers a distinct skill
+        s1 = distinct_skills[0]
+        s2 = mentioned_skill if (question_count == 1 and mentioned_skill and mentioned_skill.lower() != s1.lower()) else distinct_skills[1 % len(distinct_skills)]
+        s3 = coding_skills[2 % len(coding_skills)] if len(coding_skills) > 2 else coding_skills[0]
+        s4 = coding_skills[3 % len(coding_skills)] if len(coding_skills) > 3 else coding_skills[1 % len(coding_skills)]
+        s5 = distinct_skills[4 % len(distinct_skills)]
 
         candidates_pool = []
 
@@ -226,7 +259,7 @@ Return ONLY a valid JSON object with the following schema:
                 {
                     "type": "technical",
                     "category": f"{s2} Performance & Optimization",
-                    "question": f"Let's dive into {s2}. How do you diagnose and resolve performance bottlenecks, memory consumption issues, or latency spikes when scaling {s2} in production?",
+                    "question": f"Now let's focus on {s2}. How do you diagnose and resolve performance bottlenecks, memory leaks, or latency spikes when scaling {s2} in production?",
                     "criteria": f"Deep knowledge of profiling tools, performance metrics, caching, and runtime mechanics for {s2}."
                 },
                 {
@@ -240,14 +273,14 @@ Return ONLY a valid JSON object with the following schema:
             candidates_pool = [
                 {
                     "type": "coding",
-                    "category": f"{s1} Practical Implementation",
-                    "question": f"Let's do a practical coding exercise in {s1}. How would you write an asynchronous task processor or rate-limiter that throttles concurrent calls and gracefully handles retries with exponential backoff?",
-                    "criteria": f"Clean code syntax, proper concurrency control, boundary edge cases, and algorithmic efficiency."
+                    "category": f"{s3} Practical Implementation",
+                    "question": f"Let's do a practical coding exercise related to {s3}. Write a function or module to implement an in-memory rate limiter or task queue that throttles concurrent operations and handles retries with exponential backoff.",
+                    "criteria": f"Clean code syntax, proper concurrency/state control, boundary edge cases, and algorithmic efficiency."
                 },
                 {
                     "type": "coding",
                     "category": f"{s1} Data Structures",
-                    "question": f"In {s1}, design and implement an in-memory LRU (Least Recently Used) cache with O(1) get and put operations, including thread safety.",
+                    "question": f"Using {s1} concepts, design and implement an in-memory LRU (Least Recently Used) cache with O(1) get and put operations, explaining how you handle edge cases.",
                     "criteria": f"Correct use of hash map and doubly-linked list structures, time and space complexity analysis."
                 }
             ]
@@ -255,23 +288,23 @@ Return ONLY a valid JSON object with the following schema:
             candidates_pool = [
                 {
                     "type": "system_design",
-                    "category": f"{s3} & Distributed Architecture",
-                    "question": f"Let's explore system design. How would you design a distributed, highly available service incorporating {s2} and {s3} capable of handling 50,000 requests per second with strict data consistency?",
+                    "category": f"{s4} & Distributed Architecture",
+                    "question": f"Let's explore system design. How would you architect a distributed, highly available system combining {s2} and {s4} capable of handling 50,000 requests per second with strict data consistency?",
                     "criteria": f"Horizontal scaling, partitioning, load balancing, replication, cache invalidation, and database indexing."
                 },
                 {
                     "type": "system_design",
                     "category": "High-Throughput Scaling",
-                    "question": f"Suppose your application layer built with {s1} experiences sudden database connection exhaustion during peak traffic. How would you architect connection pooling, queuing, and read/write splitting to prevent downtime?",
-                    "criteria": f"Connection pool management, asynchronous messaging, backpressure, and read-replica strategies."
+                    "question": f"Suppose an application built with {s1} and {s4} experiences sudden traffic spikes and resource exhaustion. How would you architect caching, queuing, and horizontal scaling to prevent downtime?",
+                    "criteria": f"Caching strategies, asynchronous messaging, backpressure, and read-replica strategies."
                 }
             ]
         elif question_count == 4:
             candidates_pool = [
                 {
                     "type": "technical",
-                    "category": f"{s4} Security & Resilience",
-                    "question": f"When deploying applications leveraging {s1} and {s4}, what are the most critical security vulnerabilities and failure modes you guard against, and how do you ensure zero-downtime releases?",
+                    "category": f"{s5} Security & Resilience",
+                    "question": f"When deploying applications leveraging {s1} and {s5}, what are the most critical security vulnerabilities and failure modes you guard against, and how do you ensure zero-downtime releases?",
                     "criteria": f"Authentication/authorization safeguards, input sanitation, secret management, and blue-green/canary deployment strategies."
                 },
                 {
@@ -282,8 +315,7 @@ Return ONLY a valid JSON object with the following schema:
                 }
             ]
         else:
-            skill_idx = question_count % len(skills)
-            active_skill = skills[skill_idx]
+            active_skill = skills[question_count % len(skills)]
             candidates_pool = [
                 {
                     "type": "technical",
@@ -296,24 +328,29 @@ Return ONLY a valid JSON object with the following schema:
                     "category": f"{active_skill} Production Edge Cases",
                     "question": f"What was the most subtle or elusive production incident you've encountered with {active_skill}, and what systematic root-cause analysis process did you employ to prevent recurrence?",
                     "criteria": f"Observability (logs, metrics, traces), structured debugging methodology, and post-mortem best practices."
+                },
+                {
+                    "type": "behavioral",
+                    "category": f"{active_skill} Collaboration & Testing",
+                    "question": f"How do you structure automated testing, CI/CD validation, and code reviews for projects heavily reliant on {active_skill} to maintain high quality without slowing down releases?",
+                    "criteria": f"Testing pyramid, mocking/integration boundaries, automated checks, and engineering culture."
                 }
             ]
 
         # Select a candidate that has not been asked yet
         chosen = None
         for item in candidates_pool:
-            if item["question"] not in already_asked:
+            if item["question"].strip().lower() not in normalized_asked:
                 chosen = item
                 break
         
         if not chosen:
-            # Fallback unique question
-            unique_suffix = f" (Focusing on {s1} at {difficulty} tier - Question {next_id})"
+            active_skill = skills[question_count % len(skills)]
             chosen = {
                 "type": "technical",
-                "category": f"{s1} Mastery",
-                "question": f"How do you design and test resilient error boundaries, circuit breakers, and telemetry when working with {s1}?{unique_suffix}",
-                "criteria": f"Fault tolerance, circuit breaker patterns, and monitoring in {s1}."
+                "category": f"{active_skill} Mastery (Q{next_id})",
+                "question": f"For question {next_id}, looking specifically at {active_skill} at a {difficulty} level: how do you design resilient error boundaries, circuit breakers, and observability metrics for production workloads?",
+                "criteria": f"Fault tolerance, circuit breaker patterns, and monitoring in {active_skill}."
             }
 
         return {
@@ -331,61 +368,272 @@ Return ONLY a valid JSON object with the following schema:
         """
         AI evaluates candidate's code submission.
         """
-        is_correct = "return" in code and len(code.strip()) > 15
+        stripped = (code or "").strip()
+        is_correct = ("return" in stripped or "def " in stripped or "function" in stripped or "=>" in stripped) and len(stripped) > 25
         return {
-            "correctness": 90 if is_correct else 40,
-            "time_complexity": "O(n)",
-            "space_complexity": "O(n)",
-            "feedback": "Clean logic and structured implementation. Consider additional edge case handling for null or boundary inputs." if is_correct else "Syntax is incomplete or missing core algorithm logic."
+            "correctness": 88 if is_correct else (45 if len(stripped) > 10 else 0),
+            "time_complexity": "O(n)" if is_correct else "N/A",
+            "space_complexity": "O(n)" if is_correct else "N/A",
+            "feedback": "Clean logic and structured implementation. Consider additional edge case handling for null or boundary inputs." if is_correct else "Submission is incomplete or missing core algorithm logic."
         }
 
     async def generate_feedback_report(
-        self, role_title: str, questions_and_responses: str
+        self,
+        role_title: str,
+        questions_and_responses: str,
+        paired_qa: Optional[List[Dict[str, Any]]] = None,
+        eye_contact_score: Optional[float] = None,
+        candidate_skills: Optional[List[str]] = None
     ) -> Dict[str, Any]:
-        prompt = FEEDBACK_GENERATION_PROMPT.format(
-            role_title=role_title,
-            questions_and_responses=questions_and_responses
+        if paired_qa:
+            formatted_blocks = []
+            for idx, item in enumerate(paired_qa, start=1):
+                formatted_blocks.append(
+                    f"Question {idx} ({item.get('category', item.get('type', 'Technical'))}): {item.get('question', '')}\n"
+                    f"Expected Criteria: {item.get('evaluation_criteria', '')}\n"
+                    f"Candidate Answer: {item.get('answer', '')}\n"
+                    f"Is Code: {item.get('is_code', False)}"
+                )
+            qa_text = "\n\n".join(formatted_blocks)
+        else:
+            qa_text = questions_and_responses
+
+        prompt = (
+            FEEDBACK_GENERATION_PROMPT
+            .replace("{role_title}", str(role_title))
+            .replace("{questions_and_responses}", qa_text)
         )
         
         has_valid_key = bool(self.api_key and self.api_key != "your-gemini-api-key")
-        if not has_valid_key:
-            return self._mock_feedback_fallback()
-
-        for model_name in ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro']:
-            try:
-                model = genai.GenerativeModel(model_name)
-                response = model.generate_content(prompt)
-                text = response.text.strip()
-                
-                if text.startswith("```json"):
-                    text = text[7:]
-                if text.startswith("```"):
-                    text = text[3:]
-                if text.endswith("```"):
-                    text = text[:-3]
+        if has_valid_key:
+            for model_name in ['gemini-1.5-flash', 'gemini-2.0-flash', 'gemini-1.5-pro']:
+                try:
+                    model = genai.GenerativeModel(model_name)
+                    response = model.generate_content(prompt)
+                    text = response.text.strip()
                     
-                return json.loads(text.strip())
-            except Exception as e:
-                logger.warning(f"Model {model_name} feedback report generation failed: {e}")
-                continue
+                    if text.startswith("```json"):
+                        text = text[7:]
+                    if text.startswith("```"):
+                        text = text[3:]
+                    if text.endswith("```"):
+                        text = text[:-3]
+                        
+                    parsed = json.loads(text.strip())
+                    if eye_contact_score is not None and "eye_contact_confidence" not in parsed:
+                        parsed["eye_contact_confidence"] = round(float(eye_contact_score), 1)
+                    return parsed
+                except Exception as e:
+                    logger.warning(f"Model {model_name} feedback report generation failed: {e}")
+                    continue
 
-        return self._mock_feedback_fallback()
+        return self._evaluate_interview_locally(
+            role_title=role_title,
+            paired_qa=paired_qa or [],
+            eye_contact_score=eye_contact_score,
+            candidate_skills=candidate_skills or []
+        )
 
-    def _mock_feedback_fallback(self) -> Dict[str, Any]:
+    def _evaluate_interview_locally(
+        self,
+        role_title: str,
+        paired_qa: List[Dict[str, Any]],
+        eye_contact_score: Optional[float] = None,
+        candidate_skills: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
+        """
+        Deterministic, skill-aware evaluator when Gemini API is unavailable.
+        Scores each question honestly based on answer quality, technical depth, and relevance.
+        """
+        if not paired_qa:
+            return {
+                "overall_score": 0,
+                "technical_accuracy": 0,
+                "communication_score": 0,
+                "structural_clarity": 0,
+                "eye_contact_confidence": round(float(eye_contact_score or 0), 1),
+                "hire_recommendation": "Incomplete",
+                "strengths": ["Session ended before any responses were recorded."],
+                "improvements": [
+                    "Complete at least 2-3 interview questions to receive a full evaluation.",
+                    "Speak clearly or type structured technical explanations with examples."
+                ],
+                "detailed_feedback": f"No answers were submitted for this {role_title} session.",
+                "questions_feedback": []
+            }
+
+        tech_terms = {
+            "api", "rest", "graphql", "cache", "caching", "redis", "database", "sql", "index",
+            "query", "async", "asynchronous", "promise", "thread", "worker", "queue", "kafka",
+            "docker", "kubernetes", "scale", "scaling", "sharding", "partition", "latency",
+            "throughput", "memory", "cpu", "complexity", "o(1)", "o(n)", "jwt", "auth", "oauth",
+            "security", "validation", "test", "testing", "ci/cd", "deploy", "monitoring", "logging",
+            "react", "state", "hook", "memo", "component", "virtual", "node", "express", "fastapi",
+            "python", "typescript", "javascript", "langchain", "rag", "vector", "embedding", "chromadb",
+            "retry", "backoff", "circuit", "breaker", "consistency", "availability", "replica",
+            "transaction", "acid", "idempotent", "load", "balancer", "nginx", "microservice",
+            "architecture", "trade-off", "tradeoff", "bottleneck", "profiler", "error", "boundary"
+        }
+        structure_terms = {
+            "first", "second", "then", "because", "therefore", "however", "trade-off", "tradeoff",
+            "example", "project", "production", "specifically", "finally", "resulting", "metrics",
+            "improved", "reduced", "latency", "handled", "designed", "implemented", "situation", "action"
+        }
+
+        for sk in (candidate_skills or []):
+            for tok in re.findall(r"[a-z0-9]+", sk.lower()):
+                if len(tok) >= 2:
+                    tech_terms.add(tok)
+
+        questions_feedback = []
+        total_score = 0.0
+        total_tech = 0.0
+        total_comm = 0.0
+        total_struct = 0.0
+        answered_count = 0
+
+        for item in paired_qa:
+            q_text = item.get("question", "")
+            criteria = item.get("evaluation_criteria", "") or "Clear technical explanation, architecture rationale, and trade-offs."
+            category = item.get("category") or item.get("skill_focus") or "Technical"
+            raw_answer = (item.get("answer") or "").strip()
+            is_code = bool(item.get("is_code", False))
+
+            ans_lower = raw_answer.lower()
+            words = re.findall(r"[a-zA-Z0-9_+#.]+", ans_lower)
+            unique_words = set(words)
+
+            # Extract question-specific keywords to check relevance
+            q_keywords = {
+                w for w in re.findall(r"[a-zA-Z0-9_+#.]+", (q_text + " " + category).lower())
+                if len(w) > 3 and w not in {"what", "when", "where", "which", "your", "with", "that", "this", "from", "have", "would", "could", "about", "explain", "describe", "question", "interview", "using", "into"}
+            }
+
+            if not raw_answer or ans_lower in {"time expired", "skipped", "n/a", "none"}:
+                q_score = 0
+                tech_score = 0
+                comm_score = 0
+                struct_score = 0
+                fb = "No valid answer was provided for this question before time expired or submission."
+            elif len(words) < 4 or (len(words) >= 6 and len(unique_words) / max(len(words), 1) < 0.35):
+                # Very short or repetitive filler speech (e.g. "hello hello hello")
+                q_score = 20
+                tech_score = 15
+                comm_score = 25
+                struct_score = 15
+                fb = "Your response was too brief or repetitive and did not address the technical core of the question. Aim for concrete examples, architectural reasoning, and clear structure."
+            else:
+                answered_count += 1
+                tech_hits = len(unique_words.intersection(tech_terms))
+                relevance_hits = len(unique_words.intersection(q_keywords))
+                struct_hits = len(unique_words.intersection(structure_terms))
+
+                if is_code:
+                    has_func = any(k in ans_lower for k in ("def ", "function", "=>", "class ", "return ", "const ", "let "))
+                    has_logic = any(k in ans_lower for k in ("for ", "while ", "if ", "map", "dict", "set", "async", "await", "try"))
+                    length_pts = min(30, len(raw_answer) // 6)
+                    tech_score = min(96, 25 + (30 if has_func else 0) + (25 if has_logic else 0) + min(16, tech_hits * 4))
+                    comm_score = min(92, 45 + length_pts + (15 if "//" in raw_answer or "#" in raw_answer else 0))
+                    struct_score = min(94, 40 + (25 if has_func else 0) + (20 if has_logic else 0))
+                    q_score = round(0.55 * tech_score + 0.25 * comm_score + 0.20 * struct_score)
+                else:
+                    length_pts = min(32, len(unique_words) * 1.4)
+                    tech_pts = min(38, tech_hits * 8 + relevance_hits * 6)
+                    struct_pts = min(22, struct_hits * 6)
+                    tech_score = int(min(96, max(28, 22 + tech_pts + length_pts * 0.55)))
+                    comm_score = int(min(95, max(35, 34 + length_pts + min(18, struct_hits * 5))))
+                    struct_score = int(min(94, max(30, 28 + struct_pts + length_pts * 0.6)))
+                    q_score = int(round(0.50 * tech_score + 0.30 * comm_score + 0.20 * struct_score))
+
+                if q_score >= 80:
+                    fb = f"Strong response! You demonstrated solid command of {category}, referenced concrete technical mechanisms, and communicated your approach clearly."
+                elif q_score >= 60:
+                    fb = f"Good foundation on {category}. To push this to a senior/strong-hire level, include concrete production metrics, failure edge cases, and explicit trade-off comparisons."
+                else:
+                    fb = f"Your answer touched on the topic but lacked sufficient technical depth regarding {category}. Walk through step-by-step architecture, performance constraints, and real-world examples."
+
+            ideal_answer = (
+                f"A strong answer for '{category}' directly addresses: {criteria} "
+                f"Start by framing the context and constraints, explain the core technical mechanism or pattern in detail, "
+                f"compare trade-offs (latency vs. consistency, complexity, or cost), and close with measurable production impact or edge-case handling."
+            )
+
+            questions_feedback.append({
+                "question": q_text,
+                "score": q_score,
+                "metrics": {
+                    "technical_accuracy": tech_score,
+                    "communication_delivery": comm_score
+                },
+                "is_code": is_code,
+                "answer": raw_answer if raw_answer else "No answer provided",
+                "feedback": fb,
+                "ideal_answer": ideal_answer
+            })
+
+            total_score += q_score
+            total_tech += tech_score
+            total_comm += comm_score
+            total_struct += struct_score
+
+        n = len(questions_feedback)
+        overall_score = round(total_score / n, 1) if n else 0.0
+        avg_tech = round(total_tech / n, 1) if n else 0.0
+        avg_comm = round(total_comm / n, 1) if n else 0.0
+        avg_struct = round(total_struct / n, 1) if n else 0.0
+        eye_score = round(float(eye_contact_score if eye_contact_score is not None else 85.0), 1)
+
+        if answered_count == 0 or overall_score == 0:
+            hire_rec = "Incomplete"
+        elif overall_score >= 82:
+            hire_rec = "Strong Hire"
+        elif overall_score >= 68:
+            hire_rec = "Hire"
+        elif overall_score >= 50:
+            hire_rec = "Lean Hire"
+        else:
+            hire_rec = "Needs Improvement"
+
+        strengths = []
+        improvements = []
+
+        if avg_tech >= 70:
+            strengths.append(f"Solid technical accuracy ({avg_tech}%) across {', '.join((candidate_skills or ['core domain'])[:3])}.")
+        else:
+            improvements.append("Deepen technical explanations with concrete mechanisms, complexity analysis, and architectural trade-offs.")
+
+        if avg_comm >= 70:
+            strengths.append(f"Clear, articulated communication ({avg_comm}%) with relevant terminology.")
+        else:
+            improvements.append("Provide fuller, more detailed verbal/written answers instead of brief or fragmented statements.")
+
+        if avg_struct >= 68:
+            strengths.append("Well-structured responses that logically connect context, implementation, and outcomes.")
+        else:
+            improvements.append("Structure answers using a clear framework (Context -> Technical Design -> Trade-offs -> Measurable Impact).")
+
+        if not strengths:
+            strengths.append("Completed the interview session and engaged with the prompt flow.")
+        if not improvements:
+            improvements.append("Continue practicing high-scale system design edge cases and quantifiable metrics.")
+
+        detailed_feedback = (
+            f"Overall evaluation for {role_title}: You answered {answered_count} of {n} question(s) "
+            f"with an overall score of {overall_score}/100 ({hire_rec}). "
+            f"Technical accuracy averaged {avg_tech}% and communication delivery averaged {avg_comm}%."
+        )
+
         return {
-            "overall_score": 85,
-            "technical_accuracy": 88,
-            "communication_score": 82,
-            "strengths": [
-                "Demonstrated relevant technical context and problem-solving framework.",
-                "Addressed core architectural questions with practical technology examples."
-            ],
-            "improvements": [
-                "Incorporate more quantitative metrics when discussing project outcomes.",
-                "Deepen discussion of scalability trade-offs under high-concurrency loads."
-            ],
-            "detailed_feedback": "Solid interview performance with strong foundational domain knowledge.",
-            "questions_feedback": []
+            "overall_score": overall_score,
+            "technical_accuracy": avg_tech,
+            "communication_score": avg_comm,
+            "structural_clarity": avg_struct,
+            "eye_contact_confidence": eye_score,
+            "hire_recommendation": hire_rec,
+            "strengths": strengths,
+            "improvements": improvements,
+            "detailed_feedback": detailed_feedback,
+            "questions_feedback": questions_feedback
         }
 
     async def parse_resume_text(self, resume_text: str) -> Dict[str, Any]:
@@ -396,8 +644,8 @@ Return ONLY a valid JSON object with the following schema:
         lower_text = resume_text.lower()
         
         for skill in COMMON_TECH_SKILLS:
-            # Word boundary matching to avoid substrings like 'c' matching 'can'
-            pattern = r'\b' + re.escape(skill.lower()) + r'\b'
+            # Handle skills with special characters like C++, C#, .NET, Node.js cleanly
+            pattern = r'(?<![A-Za-z0-9_])' + re.escape(skill.lower()) + r'(?![A-Za-z0-9_])'
             if re.search(pattern, lower_text):
                 if skill not in extracted_skills:
                     extracted_skills.append(skill)

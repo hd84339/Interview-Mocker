@@ -167,7 +167,7 @@ function ReportDetailPage() {
               </svg>
 
               <div className="absolute flex flex-col items-center">
-                <span className="text-4xl font-black text-white">{report.status === 'Aborted' ? 'N/A' : report.overall_score}</span>
+                <span className="text-4xl font-black text-white">{report.status === 'Aborted' ? 'N/A' : Math.round(report.overall_score || 0)}</span>
                 <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest">{report.status === 'Aborted' ? 'ABORTED' : 'OUT OF 100'}</span>
               </div>
             </div>

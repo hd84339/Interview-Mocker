@@ -63,9 +63,9 @@ export default function ResumeUploadStep({
                 : "Previously Uploaded Resume"}
             </p>
 
-            {resumeData?.skills && (
+            {(resumeData?.skills || resumeData?.parsed_skills)?.length > 0 && (
               <div className="flex flex-wrap items-center justify-center gap-1.5 pt-2">
-                {resumeData.skills.map((skill, i) => (
+                {(resumeData.skills || resumeData.parsed_skills).map((skill, i) => (
                   <span
                     key={i}
                     className="px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 text-[11px] font-semibold border border-emerald-500/20"

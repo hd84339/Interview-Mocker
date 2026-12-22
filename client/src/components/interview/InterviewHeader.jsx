@@ -1,7 +1,14 @@
 import { Clock, Square, Timer } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
-export default function InterviewHeader({ session, questionCount, remainingSeconds, questionSeconds }) {
+export default function InterviewHeader({
+  session,
+  questionCount,
+  remainingSeconds,
+  questionSeconds,
+  onFinishInterview,
+  finishing = false,
+}) {
   const navigate = useNavigate();
 
   const formatTime = (totalSeconds) => {
@@ -41,11 +48,13 @@ export default function InterviewHeader({ session, questionCount, remainingSecon
         </div>
 
         <button
-          onClick={() => navigate("/report")}
-          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 text-xs font-bold transition-all"
+          type="button"
+          disabled={finishing}
+          onClick={() => (onFinishInterview ? onFinishInterview() : navigate("/report"))}
+          className="flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 text-xs font-bold transition-all disabled:opacity-50"
         >
           <Square className="w-3.5 h-3.5" />
-          <span>Finish & View Report</span>
+          <span>{finishing ? "Generating Report..." : "Finish & View Report"}</span>
         </button>
       </div>
     </div>

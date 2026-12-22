@@ -47,18 +47,58 @@ class ResumeService:
                 with open(file_path, "rb") as f:
                     content = f.read()
 
+                def _decode_pdf_literal(raw_bytes: bytes) -> str:
+                    # Handle common PDF escape sequences and octal codes like \050, \225
+                    s = (
+                        raw_bytes
+                        .replace(b"\\(", b"(")
+                        .replace(b"\\)", b")")
+                        .replace(b"\\\\", b"\\")
+                        .replace(b"\\n", b"\n")
+                        .replace(b"\\r", b" ")
+                        .replace(b"\\t", b" ")
+                    )
+                    s = re.sub(
+                        rb"\\([0-7]{3})",
+                        lambda m: bytes([int(m.group(1), 8)]) if int(m.group(1), 8) < 128 else b" ",
+                        s,
+                    )
+                    return s.decode("utf-8", errors="ignore")
+
                 text_tokens = []
                 # Search and decompress all FlateDecode streams
-                for stream_match in re.finditer(b"stream[\r\n]+(.*?)[\r\n]+endstream", content, re.DOTALL):
+                for stream_match in re.finditer(b"stream\r?\n(.*?)\r?\nendstream", content, re.DOTALL):
                     stream_bytes = stream_match.group(1)
                     try:
                         decompressed = zlib.decompress(stream_bytes)
-                        # Extract literal strings inside (text) Tj or TJ
-                        matches = re.findall(rb"\((.*?)\)\s*T[jJ]", decompressed)
-                        if matches:
-                            text_tokens.extend([m.decode("utf-8", errors="ignore") for m in matches])
                     except Exception:
                         continue
+
+                    # Skip embedded Type1 / font definition streams
+                    if b"%!PS-AdobeFont" in decompressed[:200]:
+                        continue
+
+                    # Extract both [(text) -200 (text)] TJ arrays and (text) Tj strings
+                    for block in re.finditer(rb"\[(.*?)\]\s*TJ|\((.*?)\)\s*Tj", decompressed, re.DOTALL):
+                        if block.group(1) is not None:
+                            tokens = re.findall(rb"\((?:\\.|[^\\)])*\)|-?\d+(?:\.\d+)?", block.group(1))
+                            line_parts = []
+                            for tok in tokens:
+                                if tok.startswith(b"("):
+                                    line_parts.append(_decode_pdf_literal(tok[1:-1]))
+                                else:
+                                    try:
+                                        if float(tok) < -120:
+                                            line_parts.append(" ")
+                                    except ValueError:
+                                        pass
+                            chunk = "".join(line_parts).strip()
+                            if chunk:
+                                text_tokens.append(chunk)
+                        elif block.group(2) is not None:
+                            chunk = _decode_pdf_literal(block.group(2)).strip()
+                            if chunk:
+                                text_tokens.append(chunk)
 
                 extracted = " ".join(text_tokens).strip()
                 if len(extracted) > 50:

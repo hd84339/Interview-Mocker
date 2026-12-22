@@ -15,6 +15,7 @@ function CreateInterviewPage() {
   const [level, setLevel] = useState("Senior");
   const [type, setType] = useState("Technical & Architecture");
   const [duration, setDuration] = useState(30);
+  const [skills, setSkills] = useState([]);
   
   // Resume File State
   const [resumeFile, setResumeFile] = useState(null);
@@ -36,6 +37,10 @@ function CreateInterviewPage() {
           setResumeData(latest);
           // Create a mock file object for UI display
           setResumeFile({ name: latest.file_name || latest.filename, size: 0 });
+          const parsedSkills = latest.parsed_skills || latest.skills || [];
+          if (parsedSkills.length > 0) {
+            setSkills((prev) => (prev.length > 0 ? prev : parsedSkills));
+          }
         }
       } catch (err) {
         console.error("Failed to load latest resume", err);
@@ -53,6 +58,18 @@ function CreateInterviewPage() {
       const data = await resumeService.uploadResume(file);
       setResumeFile(file);
       setResumeData(data);
+      const uploadedSkills = data.parsed_skills || data.skills || [];
+      if (uploadedSkills.length > 0) {
+        setSkills((prev) => {
+          const merged = [...prev];
+          for (const sk of uploadedSkills) {
+            if (!merged.some((m) => m.toLowerCase() === sk.toLowerCase())) {
+              merged.push(sk);
+            }
+          }
+          return merged;
+        });
+      }
     } catch (err) {
       setResumeError(err.message || "Failed to upload resume file.");
     } finally {
@@ -76,6 +93,8 @@ function CreateInterviewPage() {
   const handleLaunch = async () => {
     setLaunching(true);
     try {
+      const resumeSkills = resumeData?.parsed_skills || resumeData?.skills || [];
+      const combinedSkills = skills.length > 0 ? skills : resumeSkills;
       const session = await interviewService.createInterview({
         role,
         level,
@@ -85,11 +104,22 @@ function CreateInterviewPage() {
         enableCamera,
         resumeId: resumeData?.id,
         resume_id: resumeData?.id,
-        skills: resumeData?.skills || [],
+        skills: combinedSkills,
       });
 
-      // Save active session to session storage
-      sessionStorage.setItem("active_interview_session", JSON.stringify(session));
+      // Save active session to session storage (preserving voice/camera/skills preferences)
+      sessionStorage.setItem(
+        "active_interview_session",
+        JSON.stringify({
+          ...session,
+          role: session.role || session.role_title || role,
+          level: session.level || session.experience_level || level,
+          type: session.type || type,
+          enableVoice,
+          enableCamera,
+          skills: session.skills && session.skills.length > 0 ? session.skills : combinedSkills,
+        })
+      );
 
       setTimeout(() => {
         navigate("/interview");
@@ -156,6 +186,8 @@ function CreateInterviewPage() {
             setType={setType}
             duration={duration}
             setDuration={setDuration}
+            skills={skills}
+            setSkills={setSkills}
             onNext={() => setStep(2)}
           />
         )}

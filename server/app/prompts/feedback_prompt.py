@@ -29,18 +29,18 @@ Return ONLY this JSON schema without any markdown blocks or surrounding text:
   ],
   "detailed_feedback": "Detailed paragraph providing actionable coaching feedback...",
   "questions_feedback": [
-    {
+    {{
       "question": "What is the difference between let and var?",
       "score": 60,
-      "metrics": {
+      "metrics": {{
         "technical_accuracy": 60,
         "communication_delivery": 70
-      },
+      }},
       "is_code": false,
       "answer": "[Exact transcribed text of the user's answer]",
       "feedback": "You mentioned block scoping for let but missed function scoping for var...",
       "ideal_answer": "var is function-scoped while let is block-scoped. var can be redeclared and its declaration is hoisted to the top and initialized with undefined, whereas let cannot be redeclared in the same scope and is in the temporal dead zone until initialized."
-    }
+    }}
   ]
 }}
 """

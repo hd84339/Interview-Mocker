@@ -1,4 +1,4 @@
-import { Eye, Mic, MicOff, Video, VideoOff, Send } from "lucide-react";
+import { Eye, Mic, MicOff, Video, VideoOff, Send, Sparkles } from "lucide-react";
 
 export default function CandidateStudio({
   videoRef,
@@ -11,6 +11,10 @@ export default function CandidateStudio({
   setUserAnswer,
   isRecording,
   toggleSpeechRecognition,
+  autoSubmitVoice = true,
+  setAutoSubmitVoice,
+  autoSubmitCountdown = null,
+  cancelAutoSubmit,
   submitting,
   handleNextQuestion,
   hideTextarea = false,
@@ -76,26 +80,62 @@ export default function CandidateStudio({
       {/* Candidate Response Transcript & Input Box */}
       {!hideTextarea && (
         <div className="bg-slate-900/80 border border-slate-800 rounded-3xl p-6 backdrop-blur-xl shadow-xl space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="text-xs font-bold text-slate-300 uppercase tracking-wider">
               Your Answer
             </label>
 
-            <button
-              type="button"
-              onClick={toggleSpeechRecognition}
-              className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                isRecording
-                  ? "bg-rose-500 text-white animate-pulse shadow-lg shadow-rose-500/30"
-                  : "bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-600/30"
-              }`}
-            >
-              <Mic className="w-4 h-4" />
-              <span>
-                {isRecording ? "Listening... (Click to Pause)" : "Push to Speak"}
-              </span>
-            </button>
+            <div className="flex items-center gap-2">
+              {setAutoSubmitVoice && (
+                <button
+                  type="button"
+                  onClick={() => setAutoSubmitVoice(!autoSubmitVoice)}
+                  title="Automatically detect when you finish speaking and submit your answer"
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold border transition-all ${
+                    autoSubmitVoice
+                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                      : "bg-slate-800/80 text-slate-400 border-slate-700"
+                  }`}
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Auto-Detect: {autoSubmitVoice ? "ON" : "OFF"}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={toggleSpeechRecognition}
+                className={`flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all ${
+                  isRecording
+                    ? "bg-rose-500 text-white animate-pulse shadow-lg shadow-rose-500/30"
+                    : "bg-indigo-600/20 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-600/30"
+                }`}
+              >
+                <Mic className="w-4 h-4" />
+                <span>
+                  {isRecording ? "Listening... (Click to Pause)" : "Push to Speak"}
+                </span>
+              </button>
+            </div>
           </div>
+
+          {autoSubmitCountdown !== null && (
+            <div className="flex items-center justify-between px-4 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold animate-in fade-in duration-150">
+              <span>
+                Answer detected — auto-submitting in{" "}
+                <strong className="text-white">{autoSubmitCountdown}s</strong>...
+              </span>
+              {cancelAutoSubmit && (
+                <button
+                  type="button"
+                  onClick={cancelAutoSubmit}
+                  className="px-2.5 py-1 rounded-lg bg-slate-900/80 hover:bg-slate-800 text-slate-200 text-[11px] font-bold border border-slate-700"
+                >
+                  Keep Speaking
+                </button>
+              )}
+            </div>
+          )}
 
           <textarea
             rows={4}
