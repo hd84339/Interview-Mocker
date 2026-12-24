@@ -66,22 +66,26 @@ Mockhora bridges the gap between passive study and live technical interviews:
 ## ✨ Key Features
 
 ### 🎙️ Interview Experience
-- **Adaptive Question Generation**: Generates role-tailored questions covering Behavioral, Technical Architecture, Coding, and System Design rounds.
-- **Dynamic Follow-Up Logic**: The AI analyzes the previous question-answer transcript in real time before selecting the next question topic.
-- **Configurable Session Parameters**: Custom duration (e.g., 15, 30, 45, 60 minutes), experience tier (Junior, Mid-Level, Senior, Staff), and difficulty tier.
-- **Voice Synthesis & Transcription**: Integrated browser-native Speech Synthesis (TTS) for the interviewer and Web Speech Recognition (STT) for hands-free candidate responses.
+- **Adaptive, Non-Repeating Question Generation**: Generates role- and skill-tailored questions covering Behavioral, Technical Architecture, Coding, and System Design rounds while tracking `already_asked_questions` to guarantee zero repeats.
+- **Target Skills Tag Editor**: Lets candidates add, remove, or quick-select target skills in the setup wizard, automatically merged with skills parsed from their uploaded resume.
+- **Dynamic Follow-Up Logic**: Analyzes the previous question-answer transcript and candidate skills in real time before selecting the next question topic (and excludes styling-only tags like `CSS`/`HTML` from algorithmic coding tasks).
+- **Configurable Session Parameters**: Custom duration (15, 30, 45, 60 minutes), experience tier (Junior, Mid, Senior, Lead), and interview type.
+- **Voice Synthesis & Clean Transcription**: Integrated browser-native Speech Synthesis (TTS) and Web Speech Recognition (STT) with separated finalized/interim transcript buffers (preventing word duplication) and automatic TTS-to-STT echo pausing.
+- **Auto-Detect Answer Submission**: Optional `Auto-Detect: ON/OFF` mode that detects end-of-speech after ≥3 spoken words and 3.5 seconds of silence, displaying a cancelable 3-second countdown before submitting automatically.
 - **Anti-Distraction Telemetry**: Built-in tab-switch visibility detection alerts candidates if they navigate away during an active interview session.
 
 ### 📄 Resume Intelligence & RAG
-- **Multi-Format Upload**: Supports `.pdf`, `.txt`, `.doc`, and `.docx` uploads up to 10 MB with disk storage and unique file hashing.
+- **Multi-Format Upload & Binary Text Extraction**: Supports `.pdf`, `.txt`, `.doc`, and `.docx` uploads up to 10 MB; extracts text directly in pure Python from compressed PDF `TJ`/`Tj` streams (`zlib`) and `.docx` XML (`word/document.xml`).
+- **Automated Skill Extraction**: Matches against a 60+ technical skill catalog (including `React.js`, `Node.js`, `Next.js`, `C++`, `C#`, `.NET`, `LangChain`, `ChromaDB`, `JWT`, etc.) with optional Gemini LLM enrichment.
 - **Semantic Vector Storage**: Resumes are chunked into overlapping windows and indexed into a local ChromaDB collection using cosine similarity.
 - **Targeted Context Isolation**: ChromaDB queries strictly filter by `resume_id` to guarantee zero cross-candidate data leakage.
-- **Context Injection**: Relevant resume segments matching the role title and job description are dynamically injected into the LLM system prompt.
+- **Context Injection**: Relevant resume segments matching the role title, skills, and job description are dynamically injected into the LLM system prompt.
 
 ### 📊 AI Evaluation & Reporting
-- **Multi-Dimensional Scoring**: Evaluates candidate transcripts across overall performance, technical accuracy, and communication clarity.
-- **Per-Question Feedback**: Detailed breakdown comparing candidate responses with ideal benchmark solutions.
-- **Actionable Growth Plans**: Automatic synthesis of key technical strengths and prioritized areas for improvement.
+- **Multi-Dimensional Scoring**: Evaluates candidate transcripts across overall score, technical accuracy, structural clarity, communication delivery, and eye contact confidence, alongside a hire recommendation tier (`Strong Hire`, `Hire`, `Lean Hire`, `Needs Improvement`, `Incomplete`).
+- **Honest Deterministic Fallback Evaluator**: When Gemini API keys are unconfigured or unreachable, `AIService._evaluate_interview_locally` scores each question based on technical keyword depth, question relevance, structural framing, and code patterns—assigning `0` for empty or `"Time expired"` responses and penalizing brief/repetitive filler answers.
+- **Per-Question Feedback**: Detailed breakdown preserving exact candidate transcripts alongside AI evaluator feedback and ideal benchmark answers.
+- **Full CRUD & Offline Persistence**: Supports report generation (`POST /api/v1/reports/generate/{interview_id}`), lookup by interview or report ID with on-demand generation, deletion (`DELETE /api/v1/reports/{report_id}`), and `localStorage` report persistence in demo mode.
 - **Export & Retake Actions**: Native printable summary exports and single-click interview retry workflows.
 
 ### 💻 Developer & Candidate Tools
@@ -297,16 +301,20 @@ flowchart TD
 
 ### Detailed Pipeline Mechanics
 1. **Upload Validation**: File extensions are validated (`.pdf`, `.txt`, `.doc`, `.docx`) and file size is capped at 10 MB (`MAX_UPLOAD_SIZE_MB`).
-2. **Lifecycle & Replacement**: To maintain profile clarity, `ResumeService` purges old physical files and database rows for the user before persisting the new resume, maintaining a single active resume record per candidate.
-3. **Chunking Strategy**: Text is parsed through an overlapping sliding window:
+2. **Pure-Python Text & Skill Extraction**:
+   - **PDFs**: `ResumeService.extract_text_from_file` scans `FlateDecode` streams, skips embedded Type1 font definitions, and decodes both `[(text) -200 (text)] TJ` kerning arrays and `(text) Tj` strings (including octal/escaped characters).
+   - **DOCX**: Unpacks `word/document.xml` via `zipfile` and extracts text nodes with `xml.etree.ElementTree`.
+   - **Skill Parsing**: `AIService.parse_resume_text` extracts up to 12 distinct technical skills using boundary-aware regex matching across a 60+ skill catalog (`COMMON_TECH_SKILLS`), optionally enriched by Gemini when a valid `GEMINI_API_KEY` is configured.
+3. **Lifecycle & Replacement**: To maintain profile clarity, `ResumeService` purges old physical files and database rows for the user before persisting the new resume, maintaining a single active resume record per candidate.
+4. **Chunking Strategy**: Text is parsed through an overlapping sliding window:
    $$\text{Step Size} = \text{Chunk Size} (400 \text{ words}) - \text{Overlap} (50 \text{ words}) = 350 \text{ words}$$
    This preserves cross-boundary semantic context between employment history sections.
-4. **Vector Embedding & Storage**:
+5. **Vector Embedding & Storage**:
    - Vector database: ChromaDB `PersistentClient` targeting directory `./.chroma_db`.
    - Collection name: `candidate_resumes`.
    - Space metric: Cosine distance (`hnsw:space: "cosine"`).
    - Embedding pipeline: Sentence Transformers dense embeddings (`all-MiniLM-L6-v2`, 384 dimensions).
-5. **Context Isolation**: When querying for interview question context, the query executes with a strict metadata filter:
+6. **Context Isolation**: When querying for interview question context, the query executes with a strict metadata filter:
    ```python
    results = self.collection.query(
        query_texts=[query_text],
@@ -315,7 +323,7 @@ flowchart TD
    )
    ```
    This prevents unrelated resumes from entering the prompt context window.
-6. **Prompt Injection**: The top 3 retrieved chunks are injected directly into the `Candidate Resume Context (Retrieved via RAG)` section of the question generation prompt.
+7. **Prompt Injection**: The top 3 retrieved chunks and extracted skills are injected directly into the `Candidate Resume Context (Retrieved via RAG)` and `Candidate Verified Skills` sections of the question generation prompt.
 
 ---
 
@@ -323,13 +331,23 @@ flowchart TD
 
 | Component | Verified Implementation / Provider | Model / Configuration | Primary Responsibility |
 | :--- | :--- | :--- | :--- |
-| **Large Language Model (LLM)** | Google Generative AI SDK (`google-generativeai`) | `gemini-1.5-flash` | Generates role-specific questions, adaptive follow-ups, and structured post-interview evaluations. |
+| **Large Language Model (LLM)** | Google Generative AI SDK (`google-generativeai`) | `gemini-1.5-flash` (with fallback to `gemini-2.0-flash`, `gemini-1.5-pro`) | Generates role- and skill-specific questions, anti-duplication follow-ups, and structured post-interview evaluations. |
+| **Offline / Fallback Question & Scoring Engine** | Deterministic Python & Client Evaluators (`AIService` & `interviewService.js`) | Skill-rotating pool + rubric keyword/structure scorer | Guarantees non-repeating, skill-tailored questions and honest per-question scoring when `GEMINI_API_KEY` is unconfigured or offline. |
 | **Text Embedding Model** | Sentence Transformers (via ChromaDB default) | `all-MiniLM-L6-v2` (384-dimensional dense vectors) | Embeds resume text chunks into semantic vector space for cosine similarity search. |
 | **Vector Database** | ChromaDB (`chromadb.PersistentClient`) | Local persistent storage (`./.chroma_db`) with HNSW index | Stores resume chunk vectors and executes filtered nearest-neighbor queries. |
-| **Speech-to-Text (STT)** | Browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) | Native browser client engine (continuous mode) | Transcribes candidate verbal answers into text in the browser. |
-| **Text-to-Speech (TTS)** | Browser Web Speech API (`window.speechSynthesis`) | Native browser `SpeechSynthesisUtterance` (1.0x rate) | Synthesizes interviewer questions aloud to simulate a live spoken interview. |
-| **Code Evaluation** | Heuristic backend evaluator (`AIService.evaluate_code_submission`) | Rule-based parser + structured feedback schema | Evaluates submitted code text for basic patterns and returns complexity metrics. |
+| **Speech-to-Text (STT)** | Browser Web Speech API (`SpeechRecognition` / `webkitSpeechRecognition`) | Continuous mode + separated final/interim buffers + 3.5s silence auto-detect | Transcribes candidate verbal answers cleanly without interim word duplication and auto-submits after a cancelable 3s countdown. |
+| **Text-to-Speech (TTS)** | Browser Web Speech API (`window.speechSynthesis`) | Native browser `SpeechSynthesisUtterance` (1.0x rate) + safety timer | Synthesizes interviewer questions aloud while pausing STT to prevent audio self-transcription. |
+| **Code Evaluation** | Heuristic backend evaluator (`AIService.evaluate_code_submission`) | Rule-based parser + structured feedback schema | Evaluates submitted code text for structural patterns and returns complexity metrics. |
 | **Camera & Attention Analysis** | Mathematical telemetry analyzer (`CameraService`) | Gaze distance threshold calculation (`abs(gaze) <= 0.35`) | Analyzes normalized numerical gaze and head pose coordinates (`/camera/analyze-frame`). |
+
+### Skill-Targeted Question Progression & Voice Auto-Detection
+- **Canonical Skill Deduplication**: Normalizes skill aliases (`React` / `React.js`, `REST APIs` / `RESTful APIs`) so consecutive questions test distinct competencies, and filters non-programming skills (`CSS`, `HTML`, `Tailwind CSS`, `Git`) out of coding/system-design implementation prompts.
+- **Anti-Repetition Enforcement**: Every call to `AIService.generate_next_question` passes the full `already_asked_questions` history to both the LLM prompt and the fallback pool matcher (`normalized_asked`), preventing repeated or closely rephrased questions.
+- **Hands-Free Voice Flow**:
+  1. When a question is rendered, `speakQuestionText` stops active mic recognition, speaks the question via `SpeechSynthesisUtterance`, and starts `SpeechRecognition` on `onend` (or a calculated fallback timeout).
+  2. `onresult` appends only `isFinal` segments to `finalTranscriptRef` and displays live `interimTranscript` separately, eliminating repetitive interim concatenation.
+  3. If Chrome closes continuous recognition prematurely, `onend` restarts listening automatically while `micActive` is enabled.
+  4. With `Auto-Detect: ON`, 3.5 seconds of post-speech silence (with ≥3 words spoken) triggers a 3-second countdown (`Answer detected — auto-submitting in 3s...`) with a **Keep Speaking** cancel button before submitting automatically.
 
 *Note: The platform does not use paid third-party voice APIs (e.g., ElevenLabs, Whisper API) or remote cloud computer-vision endpoints. Speech functions operate entirely within supported browsers (Chrome, Edge, Safari).*
 
@@ -388,11 +406,13 @@ The candidate dashboard (`DashboardPage.jsx` and `DashboardStats.jsx`) computes 
 | **Target Role Readiness** | `interviews[0]?.level` | Latest session | Extracted directly from the most recent interview record's seniority level (e.g., "Senior", "Mid"). | `"N/A"` |
 | **Skill Breakdown Bars** | `SkillBreakdown.jsx` | Static UI template | Renders visual demonstration baseline values: 90% Technical Accuracy, 85% Structural Clarity (STAR), 88% Communication, 82% Eye Contact. | Static display |
 
-### Individual Report Generation Formula (`ReportPage.jsx`)
-When an interview concludes, `ai_service.generate_feedback_report` prompts Gemini 1.5 Flash using `FEEDBACK_GENERATION_PROMPT`. The prompt enforces strict mathematical constraints:
-- Skipped or "Time expired" answers receive 0 marks.
-- The `overall_score` must reflect the arithmetic mean of individual question evaluations.
-- Scores for `technical_accuracy` and `communication_score` are returned along with qualitative strengths, improvement points, and ideal answers.
+### Individual Report Generation Formula (`ReportDetailPage.jsx`)
+When an interview concludes (via time expiration, final question completion, or the **Finish & View Report** button), `InterviewPage.jsx` invokes `POST /api/v1/reports/generate/{interview_id}` with the session's `eye_contact_score` and navigates directly to `/report/{interview_id}`.
+
+`ReportService` pairs every asked question with its matching candidate response (`_build_paired_qa`) and invokes `AIService.generate_feedback_report`:
+- **LLM Path (`GEMINI_API_KEY` configured)**: Uses `FEEDBACK_GENERATION_PROMPT` with strict grading rules: empty or `"Time expired"` answers receive `0` marks, `overall_score` equals the arithmetic mean of individual question scores, and `questions_feedback` preserves exact candidate transcripts.
+- **Deterministic Fallback Path (`_evaluate_interview_locally`)**: Evaluates each Q&A pair against technical keyword hits (including candidate skills), question keyword relevance, structural markers, and code syntax indicators—assigning `0` for skipped/`"Time expired"` answers, penalizing brief/repetitive filler responses, and computing `overall_score`, `technical_accuracy`, `communication_score`, `structural_clarity`, `hire_recommendation`, strengths, improvements, and per-question ideal answers.
+- **On-Demand Lookup & Offline Support**: `GET /api/v1/reports/{report_id}` resolves by `interview_id` or `report.id` and auto-generates a report if an interview exists without one; in demo/offline mode, `interviewService.js` persists full local reports in `localStorage` (`mockhora_reports_map`).
 
 ---
 
@@ -629,17 +649,18 @@ All backend API routes are prefixed under `/api/v1`. Interactive Swagger documen
 ### Interview Endpoints (`/api/v1/interviews`)
 | Method | Endpoint | Request Body | Auth Required | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/interviews` | `{"role_title": "...", "duration": 30, "resume_id": 1, ...}` | Yes (Bearer) | Creates a new interview session in `pending` state. |
-| `GET` | `/api/v1/interviews` | None | Yes (Bearer) | Lists all interview sessions belonging to the authenticated user. |
+| `POST` | `/api/v1/interviews` | `{"role_title": "...", "skills": [...], "duration": 30, "resume_id": 1}` | Yes (Bearer) | Creates a new interview session in `pending` state, embedding candidate skills and auto-linking the latest resume if omitted. |
+| `GET` | `/api/v1/interviews` | None | Yes (Bearer) | Lists all user interviews enriched with `role`, `level`, `questions_count`, `score`, normalized `status`, `date`, and `time`. |
 | `GET` | `/api/v1/interviews/{id}` | None | Yes (Bearer) | Fetches complete interview state, question list, and recorded answers. |
-| `POST` | `/api/v1/interviews/{id}/start` | None | Yes (Bearer) | Initializes interview timer, retrieves RAG context, and generates the first question. |
-| `POST` | `/api/v1/interviews/{id}/answers` | `{"question_id": 1, "answer": "...", "is_code": false}` | Yes (Bearer) | Records candidate answer, verifies time, and returns the next dynamic question. |
+| `POST` | `/api/v1/interviews/{id}/start` | None | Yes (Bearer) | Initializes interview timer, retrieves RAG context, and generates the first skill-targeted question. |
+| `POST` | `/api/v1/interviews/{id}/answers` | `{"question_id": 1, "answer": "...", "is_code": false}` | Yes (Bearer) | Records candidate answer, checks elapsed time, and returns a unique next question (or `finished: true`). |
 
 ### Report Endpoints (`/api/v1/reports`)
 | Method | Endpoint | Request Body | Auth Required | Description |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/reports/generate/{interview_id}` | None | Yes (Bearer) | Prompts Gemini to evaluate the interview transcript and saves the score report. |
-| `GET` | `/api/v1/reports/{report_id}` | None | Yes (Bearer) | Retrieves detailed scoring, metrics, strengths, improvements, and question feedback. |
+| `POST` | `/api/v1/reports/generate/{interview_id}` | `{"eye_contact_score": 88}` *(optional)* | Yes (Bearer) | Evaluates paired Q&A transcripts (via Gemini or deterministic fallback) and upserts the score report. |
+| `GET` | `/api/v1/reports/{report_id}` | None | Yes (Bearer) | Resolves by `interview_id` or `id` (auto-generating if missing) and returns enriched scores, metrics, and per-question feedback. |
+| `DELETE` | `/api/v1/reports/{report_id}` | None | Yes (Bearer) | Deletes the report and associated interview session owned by the authenticated user. |
 
 ### Camera Telemetry Endpoints (`/api/v1/camera`)
 | Method | Endpoint | Request Body | Auth Required | Description |
@@ -805,10 +826,14 @@ npm run dev
 ## 🧪 Testing and Quality Assurance
 
 ### Current Testing State
-- **Automated Test Suites**: Automated unit test suites (e.g., `pytest` on backend, `vitest` / `jest` on frontend) are **not currently configured** in this repository.
-- **Frontend Linting**: ESLint is configured on the client (`npm run lint`). The project includes rules from `@eslint/js`, `eslint-plugin-react-hooks`, and `eslint-plugin-react-refresh`.
-  - Running `npm run lint` identifies 5 unresolved issues (unused variables in `CodeEditorPane.jsx` and `InteractivePreview.jsx`, component export rules in `AuthContext.jsx`, and function declaration orders in `AdminPage.jsx` and `InterviewPage.jsx`).
-- **Production Bundle Validation**: The client builds cleanly with Vite:
+- **Automated Test Suites**: Formal unit test suites (`pytest` on backend, `vitest` / `jest` on frontend) are **not currently configured** in this repository. End-to-end backend validation (PDF extraction, multi-turn skill-based question uniqueness, and report generation) is verified via ad-hoc Python checks against `interview_service`, `resume_service`, and `report_service`.
+- **Backend Syntax Validation**: All Python backend modules compile cleanly:
+  ```bash
+  python -m compileall -q server/app
+  ```
+- **Frontend Linting**: ESLint is configured on the client (`npm run lint`) with `@eslint/js`, `eslint-plugin-react-hooks`, and `eslint-plugin-react-refresh`.
+  - Running `npm --prefix client run lint` currently reports 25 problems (23 errors, 2 warnings), including unused variables in `CodeEditorPane.jsx` and `InteractivePreview.jsx`, fast-refresh export rules in `AuthContext.jsx`, hook/declaration ordering and effect rules in `AdminPage.jsx` and `InterviewPage.jsx`, and empty `catch` blocks / unused initializations in `interviewService.js`.
+- **Production Bundle Validation**: The client builds cleanly with Vite (`vite build`, 1,844 modules):
   ```bash
   cd client
   npm run build
@@ -895,12 +920,13 @@ flowchart LR
 | **Demo Login Mode** | **Implemented** | Client-side instant login generating demo user state without Google credentials. |
 | **Email/Password Auth** | **Partial** | Backend endpoints `/register` and `/login` exist with bcrypt; frontend currently uses Google OAuth or Demo mode. |
 | **Resume Upload & Storage** | **Implemented** | File uploaded via multipart form, validated, saved to disk, and recorded in database. Single active resume per user. |
-| **PDF Text Extraction** | **Simulated** | Text parsing currently passes placeholder string to parser; PyPDF/pdfplumber binary extraction is not yet integrated. |
+| **PDF & DOCX Text Extraction** | **Implemented** | Pure-Python `zlib` PDF `TJ`/`Tj` stream extraction, `.docx` XML parsing, and 60+ skill catalog matching (+ optional Gemini parsing). |
+| **Target Skills & Anti-Duplication** | **Implemented** | Interactive skill tag editor in setup, canonical skill deduplication, coding-skill filtering, and `already_asked` repeat prevention. |
 | **ChromaDB Vector Indexing** | **Implemented** | Chunks indexed into `./.chroma_db` with `hnsw:space: "cosine"` and isolated by `resume_id`. |
-| **RAG Resume Retrieval** | **Implemented** | Retrieves top 3 semantic chunks based on job role and injects them into the Gemini prompt. |
-| **Dynamic Interview Loop** | **Implemented** | Gemini 1.5 Flash generates role-specific questions and adaptive follow-ups based on transcript history. |
-| **Post-Interview Scoring** | **Implemented** | Comprehensive evaluation by Gemini with overall, technical, and communication scores. |
-| **Speech-to-Text (STT)** | **Implemented** | Browser-native Web Speech API (`webkitSpeechRecognition`). Supported in Chrome/Edge/Safari. |
+| **RAG Resume Retrieval** | **Implemented** | Retrieves top 3 semantic chunks based on job role and skills, injecting them into the Gemini prompt. |
+| **Dynamic Interview Loop** | **Implemented** | Gemini (`gemini-1.5-flash` / `2.0-flash` / `1.5-pro`) with deterministic skill-based fallback when API keys are unconfigured or offline. |
+| **Post-Interview Scoring & CRUD** | **Implemented** | Paired Q&A evaluation via Gemini or deterministic local scorer, exact transcript preservation, on-demand report generation, and `DELETE` support. |
+| **Speech-to-Text (STT) & Auto-Detect** | **Implemented** | Web Speech API with separated final/interim buffers, TTS echo pause, auto-restart, and 3.5s silence + 3s countdown auto-submit. |
 | **Text-to-Speech (TTS)** | **Implemented** | Browser-native Web Speech API (`SpeechSynthesisUtterance`). |
 | **Monaco Code Editor** | **Implemented** | Embedded Monaco editor with language switcher (JS, Python, C++, Java, Go, Rust). |
 | **Code Execution Sandbox** | **Planned** | Solutions are submitted as text and evaluated heuristically; real-time execution in a Docker/Pyodide sandbox does not exist. |
@@ -936,7 +962,7 @@ flowchart LR
 ## 🔮 Limitations and Future Improvements
 
 - **Real-Time Computer Vision (MediaPipe)**: Integrate `@mediapipe/tasks-vision` in the browser to compute 3D facial landmarks and head pose in WebAssembly, streaming real coordinates to the backend `/camera/analyze-frame` endpoint.
-- **True Binary PDF Extraction**: Integrate `pypdf` or `pdfplumber` in `ResumeService` to extract full-text content from uploaded PDF binaries before vector indexing.
+- **OCR / Scanned PDF Support**: Add `pypdf` or OCR fallback (e.g. Tesseract) for image-only scanned PDF resumes that lack embedded text streams.
 - **Multi-Resume Library**: Extend the database schema and UI to support multiple named resumes per user, allowing candidates to switch between specialized resumes for different roles.
 - **Sandboxed Code Execution**: Integrate a secure sandboxing engine (such as Judge0 or client-side Pyodide) to execute candidate algorithms against unit test cases.
 - **Third-Party Voice Fallback**: Provide an optional backend audio pipeline (e.g., OpenAI Whisper and ElevenLabs) for browsers lacking native Web Speech API support.
