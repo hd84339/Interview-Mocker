@@ -76,7 +76,7 @@ function saveLocalReport(interviewId, report) {
     const map = loadLocalReportsMap();
     map[String(interviewId)] = report;
     localStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(map));
-  } catch {}
+  } catch { }
 }
 
 function buildSkillQuestion(skills, qIndex, askedSet, role = "Software Engineer") {
@@ -179,53 +179,115 @@ function evaluateLocalSessionReport(session, eyeContactScore = 86) {
     paired.push({ q, resp });
   }
 
+  const nonAnswerSet = new Set([
+    "time expired", "skipped", "skip", "n/a", "none", "pass", "no answer",
+    "no answer provided", "i don't know", "i dont know", "dont know", "don't know",
+    "no idea", "not sure", "idk", "cannot answer", "can't answer", "nothing",
+  ]);
+  const stopWords = new Set([
+    "what", "when", "where", "which", "your", "with", "that", "this", "from", "have",
+    "would", "could", "about", "explain", "describe", "question", "interview", "using", "into",
+  ]);
+
   const questions_feedback = paired.map(({ q, resp }) => {
+    const qText = q.question || q.text || "";
+    const criteria = q.evaluation_criteria || "Clear technical explanation, architecture rationale, and trade-offs.";
     const ans = (resp?.answer || "").trim();
     const ansLower = ans.toLowerCase();
     const words = ansLower.match(/[a-z0-9_+#.]+/g) || [];
     const uniqueWords = new Set(words);
     const category = q.category || q.skill_focus || "Technical";
 
+    const qKeywords = new Set(
+      ((qText + " " + category + " " + criteria).toLowerCase().match(/[a-z0-9_+#.]+/g) || []).filter(
+        (w) => w.length > 3 && !stopWords.has(w)
+      )
+    );
+
+    let techHits = 0;
+    let relHits = 0;
+    uniqueWords.forEach((w) => {
+      if (techKeywords.has(w)) techHits++;
+      if (qKeywords.has(w)) relHits++;
+    });
+
+    const isExplicitNonAnswer =
+      !ans ||
+      nonAnswerSet.has(ansLower) ||
+      ansLower.includes("i don't know") ||
+      ansLower.includes("i dont know") ||
+      ansLower.includes("no idea");
+    const isRepetitiveFiller =
+      words.length < 4 || (words.length >= 6 && uniqueWords.size / words.length < 0.35);
+
     let score = 0;
     let tech = 0;
     let comm = 0;
+    let verdict = "Unanswered";
+    let what_was_wrong = "";
+    let why_it_was_wrong = "";
+    let how_to_improve = "";
     let feedback = "";
 
-    if (!ans || ansLower === "time expired") {
-      score = 0;
-      tech = 0;
-      comm = 0;
-      feedback = "No response was provided before time expired or submission.";
-    } else if (words.length < 4 || (words.length >= 6 && uniqueWords.size / words.length < 0.35)) {
-      score = 22;
-      tech = 18;
-      comm = 26;
-      feedback = "Response was too brief or repetitive. Provide a concrete technical walkthrough with trade-offs.";
+    if (isExplicitNonAnswer) {
+      verdict = "Unanswered";
+      what_was_wrong = "No technical answer was provided (empty response, time expired, or 'I don't know').";
+      why_it_was_wrong = `An unanswered prompt gives zero evidence of your ability in ${category}.`;
+      how_to_improve = `Reason aloud from first principles about ${category}, state assumptions, and explain what you would check.`;
+      feedback = "0 marks awarded: No valid response was submitted.";
+    } else if (isRepetitiveFiller) {
+      verdict = "Incorrect";
+      what_was_wrong = "Response was too brief or repetitive and contained no technical explanation.";
+      why_it_was_wrong = "Greetings, fragments, or repeated words do not address the question or expected criteria.";
+      how_to_improve = `Provide a structured explanation covering architecture, mechanisms, and trade-offs for ${category}.`;
+      feedback = "0 marks awarded: Response lacked technical substance.";
+    } else if (!resp?.is_code && techHits + relHits === 0) {
+      verdict = "Irrelevant";
+      comm = uniqueWords.size >= 5 ? 10 : 0;
+      what_was_wrong = `Your answer did not reference any technical concepts or terms relevant to ${category}.`;
+      why_it_was_wrong = "Strict evaluation awards 0 marks for off-topic or unrelated responses regardless of length.";
+      how_to_improve = `Address ${category} directly: describe the underlying mechanism, give a real example, and discuss trade-offs.`;
+      feedback = `0 marks awarded: Answer was irrelevant to ${category}.`;
     } else {
-      let techHits = 0;
-      uniqueWords.forEach((w) => {
-        if (techKeywords.has(w)) techHits++;
-      });
-      const lenPts = Math.min(35, uniqueWords.size * 1.4);
-      tech = Math.round(Math.min(96, Math.max(30, 28 + techHits * 9 + lenPts * 0.6)));
-      comm = Math.round(Math.min(95, Math.max(38, 36 + lenPts)));
-      score = Math.round(0.6 * tech + 0.4 * comm);
-      feedback =
-        score >= 80
-          ? `Strong answer! Clear technical depth and solid command of ${category}.`
-          : score >= 60
-          ? `Solid foundation on ${category}. Adding production metrics and edge-case trade-offs will elevate your score.`
-          : `Touch more deeply on core mechanisms, scaling limits, and real-world examples for ${category}.`;
+      const lenPts = Math.min(32, uniqueWords.size * 1.2);
+      const depthCap = uniqueWords.size < 12 ? 55 : 96;
+      tech = Math.round(Math.min(depthCap, Math.max(18, 16 + techHits * 11 + relHits * 8 + lenPts * 0.5)));
+      comm = Math.round(Math.min(94, Math.max(26, 26 + lenPts + Math.min(36, techHits * 5 + relHits * 3))));
+      score = Math.round(0.65 * tech + 0.35 * comm);
+
+      if (score >= 78) {
+        verdict = "Correct";
+        what_was_wrong = "Core answer is accurate; adding concrete metrics or failure edge cases would make it even stronger.";
+        why_it_was_wrong = "Senior interviews differentiate good answers from top-tier ones through measurable impact and edge-case depth.";
+        how_to_improve = `Include latency/throughput numbers and an explicit trade-off comparison for ${category}.`;
+        feedback = `Strong answer (${score}%)! Clear technical depth and solid command of ${category}.`;
+      } else if (score >= 35) {
+        verdict = "Partially Correct";
+        what_was_wrong = `Your answer touched on ${category} but missed full depth on expected criteria (${criteria}).`;
+        why_it_was_wrong = "Omitting core mechanisms, constraints, or trade-offs leaves key evaluation criteria unsatisfied.";
+        how_to_improve = `Explain how ${category} works step by step, cover edge cases, and compare architectural trade-offs.`;
+        feedback = `Partially correct (${score}%): relevant concepts mentioned, but explanation lacked completeness.`;
+      } else {
+        verdict = "Incorrect";
+        what_was_wrong = `Minimal relevant technical detail for ${category}.`;
+        why_it_was_wrong = "Surface-level keywords without logical explanation fail to demonstrate practical mastery.";
+        how_to_improve = `Walk through a concrete production scenario using ${category} and explain the cause-and-effect clearly.`;
+        feedback = `Weak response (${score}%): lacked accurate technical mechanics and reasoning.`;
+      }
     }
 
     return {
-      question: q.question || q.text,
+      question: qText,
       score,
+      verdict,
       metrics: { technical_accuracy: tech, communication_delivery: comm },
       is_code: Boolean(resp?.is_code),
       answer: ans || "No answer provided",
+      what_was_wrong,
+      why_it_was_wrong,
+      how_to_improve,
       feedback,
-      ideal_answer: `A strong answer for ${category} explains the core architectural pattern, discusses concrete trade-offs (latency, consistency, complexity), and cites measurable production outcomes.`,
+      ideal_answer: `A complete answer for ${category} satisfies: ${criteria} Explain the core mechanism, evaluate trade-offs, and cite measurable production outcomes.`,
     };
   });
 
@@ -287,13 +349,13 @@ export const interviewService = {
       });
     } catch (err) {
       console.warn("Backend API unavailable, creating local demo interview session:", err.message);
-      
-      const skills = data.skills && data.skills.length > 0 
-        ? data.skills 
+
+      const skills = data.skills && data.skills.length > 0
+        ? data.skills
         : (data.role?.toLowerCase().includes("react") || data.role?.toLowerCase().includes("frontend")
-            ? ["React", "TypeScript", "State Management", "Next.js", "Tailwind CSS"]
-            : ["Full Stack Architecture", "REST APIs", "PostgreSQL", "Docker", "System Design"]);
-      
+          ? ["React", "TypeScript", "State Management", "Next.js", "Tailwind CSS"]
+          : ["Full Stack Architecture", "REST APIs", "PostgreSQL", "Docker", "System Design"]);
+
       const s1 = skills[0] || "Software Engineering";
       const s2 = skills[1] || s1;
       const s3 = skills[2] || s1;
@@ -361,19 +423,19 @@ export const interviewService = {
     try {
       const stored = sessionStorage.getItem("active_interview_session");
       s = stored ? JSON.parse(stored) : null;
-    } catch {}
+    } catch { }
 
     const skills = s?.skills || [];
     const role = s?.role || s?.role_title || "Software Engineer";
     const firstQ =
       s?.questions && s.questions.length > 0
         ? {
-            id: 1,
-            type: s.questions[0].type || "technical",
-            category: s.questions[0].category || `${skills[0] || "Role"} Overview`,
-            text: s.questions[0].text || s.questions[0].question,
-            question: s.questions[0].text || s.questions[0].question,
-          }
+          id: 1,
+          type: s.questions[0].type || "technical",
+          category: s.questions[0].category || `${skills[0] || "Role"} Overview`,
+          text: s.questions[0].text || s.questions[0].question,
+          question: s.questions[0].text || s.questions[0].question,
+        }
         : buildSkillQuestion(skills, 0, new Set(), role);
 
     if (s) {
@@ -381,7 +443,7 @@ export const interviewService = {
       s.responses = s.responses || [];
       try {
         sessionStorage.setItem("active_interview_session", JSON.stringify(s));
-      } catch {}
+      } catch { }
     }
 
     return {
@@ -390,7 +452,7 @@ export const interviewService = {
     };
   },
 
-  async submitAnswer(interviewId, questionId, answerText, isCode = false, language = null, forceFinish = false) {
+  async submitAnswer(interviewId, questionId, answerText, isCode = false, language = null, forceFinish = false, skipEmpty = false) {
     let apiRes = null;
     let apiSuccess = false;
     try {
@@ -399,7 +461,8 @@ export const interviewService = {
         answer: answerText,
         is_code: isCode,
         language: language,
-        force_finish: forceFinish
+        force_finish: forceFinish,
+        skip_empty: skipEmpty
       });
       if (apiRes && (apiRes.question || apiRes.finished)) {
         apiSuccess = true;
@@ -422,17 +485,19 @@ export const interviewService = {
     }
 
     session.responses = session.responses || [];
-    session.responses.push({
-      question_id: questionId,
-      answer: answerText,
-      is_code: isCode,
-      language,
-    });
+    if (!skipEmpty) {
+      session.responses.push({
+        question_id: questionId,
+        answer: answerText,
+        is_code: isCode,
+        language,
+      });
+    }
 
     if (forceFinish) {
       try {
         sessionStorage.setItem("active_interview_session", JSON.stringify(session));
-      } catch {}
+      } catch { }
       return { finished: true, question: null };
     }
 
@@ -445,7 +510,7 @@ export const interviewService = {
     session.questions = [...(session.questions || []), nextQ];
     try {
       sessionStorage.setItem("active_interview_session", JSON.stringify(session));
-    } catch {}
+    } catch { }
 
     return {
       finished: false,
@@ -470,7 +535,7 @@ export const interviewService = {
     try {
       const stored = sessionStorage.getItem("active_interview_session");
       session = stored ? JSON.parse(stored) : null;
-    } catch {}
+    } catch { }
 
     if (!session || String(session.id) !== String(interviewId)) {
       session = { id: interviewId, role: "Software Engineer", questions: [], responses: [], skills: [] };
@@ -495,7 +560,7 @@ export const interviewService = {
     mockInterviewsList = [entry, ...mockInterviewsList.filter((m) => String(m.id) !== String(interviewId))];
     try {
       localStorage.setItem("mock_interviews_list", JSON.stringify(mockInterviewsList));
-    } catch {}
+    } catch { }
 
     return localReport;
   },
@@ -558,7 +623,7 @@ export const interviewService = {
       const map = loadLocalReportsMap();
       delete map[String(interviewId)];
       localStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(map));
-    } catch {}
+    } catch { }
     return true;
   },
 };

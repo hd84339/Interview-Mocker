@@ -420,6 +420,19 @@ Return ONLY a valid JSON object with the following schema:
                         text = text[:-3]
                         
                     parsed = json.loads(text.strip())
+                    q_fbs = parsed.get("questions_feedback") or []
+                    if q_fbs:
+                        # Enforce strict zero-marks on unanswered/non-answer items and exact average
+                        for idx, qf in enumerate(q_fbs):
+                            ans_chk = (qf.get("answer") or (paired_qa[idx].get("answer") if paired_qa and idx < len(paired_qa) else "") or "").strip().lower()
+                            if not ans_chk or ans_chk in {"time expired", "no answer provided", "i don't know", "i dont know", "skip", "skipped"}:
+                                qf["score"] = 0
+                                qf["verdict"] = "Unanswered"
+                                if isinstance(qf.get("metrics"), dict):
+                                    qf["metrics"]["technical_accuracy"] = 0
+                        parsed["overall_score"] = round(
+                            sum(float(qf.get("score", 0)) for qf in q_fbs) / len(q_fbs), 1
+                        )
                     if eye_contact_score is not None and "eye_contact_confidence" not in parsed:
                         parsed["eye_contact_confidence"] = round(float(eye_contact_score), 1)
                     return parsed
@@ -492,6 +505,18 @@ Return ONLY a valid JSON object with the following schema:
         total_struct = 0.0
         answered_count = 0
 
+        non_answer_phrases = {
+            "time expired", "skipped", "skip", "n/a", "none", "pass", "no answer",
+            "no answer provided", "i don't know", "i dont know", "dont know", "don't know",
+            "no idea", "not sure", "idk", "cannot answer", "can't answer", "nothing"
+        }
+        stop_words = {
+            "what", "when", "where", "which", "your", "with", "that", "this", "from", "have",
+            "would", "could", "about", "explain", "describe", "question", "interview", "using",
+            "into", "they", "their", "them", "there", "these", "those", "does", "will", "should",
+            "strong", "clear", "understanding", "real", "world"
+        }
+
         for item in paired_qa:
             q_text = item.get("question", "")
             criteria = item.get("evaluation_criteria", "") or "Clear technical explanation, architecture rationale, and trade-offs."
@@ -503,70 +528,150 @@ Return ONLY a valid JSON object with the following schema:
             words = re.findall(r"[a-zA-Z0-9_+#.]+", ans_lower)
             unique_words = set(words)
 
-            # Extract question-specific keywords to check relevance
+            # Extract question + expected criteria keywords to check relevance and completeness
             q_keywords = {
                 w for w in re.findall(r"[a-zA-Z0-9_+#.]+", (q_text + " " + category).lower())
-                if len(w) > 3 and w not in {"what", "when", "where", "which", "your", "with", "that", "this", "from", "have", "would", "could", "about", "explain", "describe", "question", "interview", "using", "into"}
+                if len(w) > 3 and w not in stop_words
+            }
+            criteria_keywords = {
+                w for w in re.findall(r"[a-zA-Z0-9_+#.]+", criteria.lower())
+                if len(w) > 3 and w not in stop_words
             }
 
-            if not raw_answer or ans_lower in {"time expired", "skipped", "n/a", "none"}:
+            is_explicit_non_answer = (
+                not raw_answer
+                or ans_lower in non_answer_phrases
+                or any(p in ans_lower for p in ("i don't know", "i dont know", "no idea", "skip this"))
+            )
+            is_repetitive_filler = (
+                len(words) < 4
+                or (len(words) >= 6 and len(unique_words) / max(len(words), 1) < 0.35)
+            )
+
+            tech_hits = len(unique_words.intersection(tech_terms))
+            relevance_hits = len(unique_words.intersection(q_keywords))
+            criteria_hits = len(unique_words.intersection(criteria_keywords))
+            struct_hits = len(unique_words.intersection(structure_terms))
+            has_domain_signal = (tech_hits + relevance_hits + criteria_hits) > 0
+
+            if is_explicit_non_answer:
                 q_score = 0
                 tech_score = 0
                 comm_score = 0
                 struct_score = 0
-                fb = "No valid answer was provided for this question before time expired or submission."
-            elif len(words) < 4 or (len(words) >= 6 and len(unique_words) / max(len(words), 1) < 0.35):
-                # Very short or repetitive filler speech (e.g. "hello hello hello")
-                q_score = 20
-                tech_score = 15
-                comm_score = 25
-                struct_score = 15
-                fb = "Your response was too brief or repetitive and did not address the technical core of the question. Aim for concrete examples, architectural reasoning, and clear structure."
+                verdict = "Unanswered"
+                what_wrong = "No technical answer was provided (empty response, time expired, or 'I don't know')."
+                why_wrong = f"An unanswered prompt provides zero evidence of your competency in {category} against the expected criteria ({criteria})."
+                how_improve = f"Even when unsure, state your assumptions, break down the core requirements of {category}, and reason from first principles."
+                fb = "0 marks awarded: No valid response was submitted to address this question."
+            elif is_repetitive_filler:
+                q_score = 0
+                tech_score = 0
+                comm_score = 0
+                struct_score = 0
+                verdict = "Incorrect"
+                what_wrong = f"Your response ('{raw_answer[:80]}') was too brief or repetitive and contained no substantive technical explanation."
+                why_wrong = "Single-word phrases, greetings, or repeated filler words do not demonstrate technical accuracy, relevance, or logical reasoning."
+                how_improve = f"Answer in full sentences covering the architecture, concrete mechanisms, and trade-offs expected for {category}."
+                fb = "0 marks awarded: Response lacked technical substance and failed to address the question."
+            elif not is_code and not has_domain_signal:
+                # Strict relevance gate: off-topic / non-technical answers receive 0 marks (no sympathy marks!)
+                q_score = 0
+                tech_score = 0
+                comm_score = 10 if len(unique_words) >= 5 else 0
+                struct_score = 0
+                verdict = "Irrelevant"
+                what_wrong = f"Your answer did not reference any technical concepts, terminology, or criteria relevant to {category}."
+                why_wrong = f"Evaluators require answers directly tied to the question and expected criteria ({criteria}); unrelated text cannot earn technical credit."
+                how_improve = f"Directly target the core topic of {category}: explain the specific technical mechanism, walk through an example, and justify trade-offs."
+                fb = f"0 marks awarded: The response was irrelevant to {category} and omitted every expected technical criterion."
             else:
                 answered_count += 1
-                tech_hits = len(unique_words.intersection(tech_terms))
-                relevance_hits = len(unique_words.intersection(q_keywords))
-                struct_hits = len(unique_words.intersection(structure_terms))
-
                 if is_code:
                     has_func = any(k in ans_lower for k in ("def ", "function", "=>", "class ", "return ", "const ", "let "))
                     has_logic = any(k in ans_lower for k in ("for ", "while ", "if ", "map", "dict", "set", "async", "await", "try"))
-                    length_pts = min(30, len(raw_answer) // 6)
-                    tech_score = min(96, 25 + (30 if has_func else 0) + (25 if has_logic else 0) + min(16, tech_hits * 4))
-                    comm_score = min(92, 45 + length_pts + (15 if "//" in raw_answer or "#" in raw_answer else 0))
-                    struct_score = min(94, 40 + (25 if has_func else 0) + (20 if has_logic else 0))
-                    q_score = round(0.55 * tech_score + 0.25 * comm_score + 0.20 * struct_score)
+                    if not has_func and not has_logic and tech_hits == 0:
+                        q_score = 0
+                        tech_score = 0
+                        comm_score = 0
+                        struct_score = 0
+                        verdict = "Incorrect"
+                        what_wrong = "Code submission contained neither valid control flow nor recognizable implementation logic."
+                        why_wrong = "A coding round requires executable structure (functions, loops/conditionals, state updates) to solve the problem."
+                        how_improve = "Write a complete function signature, handle core state/algorithm steps, and include edge-case checks."
+                        fb = "0 marks awarded: Submitted code lacks functional logic."
+                    else:
+                        length_pts = min(28, len(raw_answer) // 7)
+                        tech_score = min(96, 18 + (30 if has_func else 0) + (26 if has_logic else 0) + min(22, tech_hits * 5))
+                        comm_score = min(92, 35 + length_pts + (15 if "//" in raw_answer or "#" in raw_answer else 0))
+                        struct_score = min(94, 30 + (30 if has_func else 0) + (24 if has_logic else 0))
+                        q_score = round(0.60 * tech_score + 0.20 * comm_score + 0.20 * struct_score)
+                        verdict = "Correct" if q_score >= 78 else ("Partially Correct" if q_score >= 30 else "Incorrect")
+                        missing = [kw for kw in sorted(criteria_keywords) if kw not in unique_words][:4]
+                        if q_score >= 80:
+                            what_wrong = "No major logic errors detected; minor edge-case or complexity commentary could sharpen the solution."
+                            why_wrong = "Production interviews test boundary conditions (empty inputs, concurrency, overflow) alongside the happy path."
+                            how_improve = "State time/space complexity explicitly and walk through a boundary test case."
+                            fb = f"Strong code implementation for {category} with clear control flow and solid structure."
+                        else:
+                            what_wrong = f"Implementation is incomplete or missing key algorithmic details{': ' + ', '.join(missing) if missing else ''}."
+                            why_wrong = f"Partial code without full boundary handling or optimal complexity misses expected criteria ({criteria})."
+                            how_improve = "Complete the full algorithm logic, handle null/edge cases, and analyze Big-O complexity."
+                            fb = f"Partially correct code submission ({q_score}%): core structure is started, but logic or edge cases are incomplete."
                 else:
-                    length_pts = min(32, len(unique_words) * 1.4)
-                    tech_pts = min(38, tech_hits * 8 + relevance_hits * 6)
-                    struct_pts = min(22, struct_hits * 6)
-                    tech_score = int(min(96, max(28, 22 + tech_pts + length_pts * 0.55)))
-                    comm_score = int(min(95, max(35, 34 + length_pts + min(18, struct_hits * 5))))
-                    struct_score = int(min(94, max(30, 28 + struct_pts + length_pts * 0.6)))
-                    q_score = int(round(0.50 * tech_score + 0.30 * comm_score + 0.20 * struct_score))
+                    # Verbal / written technical evaluation across correctness, relevance, completeness, logic
+                    word_depth = min(30.0, len(unique_words) * 1.15)
+                    tech_pts = min(65.0, tech_hits * 11.0 + relevance_hits * 8.0 + criteria_hits * 8.0)
+                    struct_pts = min(48.0, struct_hits * 11.0)
 
-                if q_score >= 80:
-                    fb = f"Strong response! You demonstrated solid command of {category}, referenced concrete technical mechanisms, and communicated your approach clearly."
-                elif q_score >= 60:
-                    fb = f"Good foundation on {category}. To push this to a senior/strong-hire level, include concrete production metrics, failure edge cases, and explicit trade-off comparisons."
-                else:
-                    fb = f"Your answer touched on the topic but lacked sufficient technical depth regarding {category}. Walk through step-by-step architecture, performance constraints, and real-world examples."
+                    # Penalize very short one-liners or zero-structure keyword dumps
+                    depth_cap = 55 if len(unique_words) < 12 else (74 if struct_hits == 0 else 96)
+                    tech_score = int(min(depth_cap, max(18, 16 + tech_pts + word_depth * 0.5)))
+                    comm_score = int(min(94, max(24, 24 + word_depth + min(40.0, struct_hits * 9.0 + tech_hits * 3.0))))
+                    struct_score = int(min(94, max(18, 18 + struct_pts + word_depth * 0.85)))
+                    q_score = int(round(0.55 * tech_score + 0.25 * comm_score + 0.20 * struct_score))
+
+                    missing = [kw for kw in sorted(criteria_keywords) if kw not in unique_words][:4]
+                    missing_str = ", ".join(missing) if missing else "deeper trade-off analysis and production metrics"
+
+                    if q_score >= 78:
+                        verdict = "Correct"
+                        what_wrong = f"Answer is largely accurate and well-explained; you could still reinforce: {missing_str}."
+                        why_wrong = "Even accurate answers stand out more when paired with explicit failure modes and quantitative impact."
+                        how_improve = f"Add concrete metrics (latency, throughput, error rates) and briefly contrast an alternative design for {category}."
+                        fb = f"Strong response ({q_score}%): technically sound, relevant to {category}, and logically explained."
+                    elif q_score >= 35:
+                        verdict = "Partially Correct"
+                        what_wrong = f"Your answer touched on {category} but missed or under-explained key criteria: {missing_str}."
+                        why_wrong = f"Leaving out {missing_str} makes the explanation incomplete against what senior interviewers look for ({criteria})."
+                        how_improve = f"Walk step-by-step through how {category} works under the hood, explicitly address {missing_str}, and explain trade-offs."
+                        fb = f"Partially correct ({q_score}%): relevant concepts were mentioned, but explanation lacked completeness or logical trade-off depth."
+                    else:
+                        verdict = "Incorrect"
+                        what_wrong = f"Only minimal keyword overlap with {category}; missing core technical explanation ({missing_str})."
+                        why_wrong = f"Brief or surface-level statements without mechanism or reasoning fail to validate practical understanding of {criteria}."
+                        how_improve = f"Revisit the fundamentals of {category}, explain cause-and-effect clearly, and illustrate with a concrete production scenario."
+                        fb = f"Weak response ({q_score}%): lacked accurate technical mechanics and missed core expected criteria."
 
             ideal_answer = (
-                f"A strong answer for '{category}' directly addresses: {criteria} "
-                f"Start by framing the context and constraints, explain the core technical mechanism or pattern in detail, "
-                f"compare trade-offs (latency vs. consistency, complexity, or cost), and close with measurable production impact or edge-case handling."
+                f"A complete, high-scoring answer for '{category}' satisfies: {criteria} "
+                f"Start by framing the real-world constraints, explain the underlying mechanism step by step, "
+                f"evaluate explicit trade-offs (latency vs. consistency, memory vs. speed, complexity), and close with edge-case or failure handling."
             )
 
             questions_feedback.append({
                 "question": q_text,
                 "score": q_score,
+                "verdict": verdict,
                 "metrics": {
                     "technical_accuracy": tech_score,
                     "communication_delivery": comm_score
                 },
                 "is_code": is_code,
                 "answer": raw_answer if raw_answer else "No answer provided",
+                "what_was_wrong": what_wrong,
+                "why_it_was_wrong": why_wrong,
+                "how_to_improve": how_improve,
                 "feedback": fb,
                 "ideal_answer": ideal_answer
             })

@@ -121,7 +121,8 @@ function InterviewPage() {
   }, [initializing, session, submitting]);
 
   const handleCancelInterview = () => {
-    navigate("/dashboard");
+    setShowTabSwitchWarning(false);
+    handleFinishInterview();
   };
 
   // Timer effect
@@ -432,13 +433,15 @@ function InterviewPage() {
     const answerToSubmit = (isCode ? code : (latestAnswerRef.current || userAnswer)).trim();
 
     if (currentQuestion) {
+      const skipCurrentIfEmpty = !answerToSubmit && questionCount > 1;
       await interviewService.submitAnswer(
         session.id,
         currentQuestion.id,
-        answerToSubmit || "Time expired",
+        answerToSubmit || "No answer provided",
         isCode,
         language,
-        true // force finish
+        true, // force finish
+        skipCurrentIfEmpty
       );
     }
     await finalizeAndNavigateToReport(session.id);

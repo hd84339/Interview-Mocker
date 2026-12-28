@@ -132,29 +132,35 @@ class InterviewService:
             elapsed_seconds = 0
         remaining_minutes = int(interview.duration - (elapsed_seconds / 60))
         
-        # Save answer
+        # Save answer (unless candidate voluntarily exited before starting the current question)
         responses = list(interview.responses or [])
-        # Simple evaluation if code
-        if answer_data.get("is_code"):
-            eval_result = await ai_service.evaluate_code_submission(
-                question="code task", 
-                code=answer_data.get("answer", ""), 
-                language=answer_data.get("language", "javascript")
-            )
-            responses.append({
-                "question_id": answer_data.get("question_id"),
-                "answer": answer_data.get("answer"),
-                "is_code": True,
-                "evaluation": eval_result
-            })
-        else:
-            responses.append({
-                "question_id": answer_data.get("question_id"),
-                "answer": answer_data.get("answer")
-            })
-            
-        interview.responses = responses
-        flag_modified(interview, "responses")
+        if not answer_data.get("skip_empty"):
+            current_q_text = ""
+            if interview.questions:
+                last_q = interview.questions[-1]
+                if isinstance(last_q, dict):
+                    current_q_text = last_q.get("question") or last_q.get("text") or ""
+
+            if answer_data.get("is_code"):
+                eval_result = await ai_service.evaluate_code_submission(
+                    question=current_q_text or "code task",
+                    code=answer_data.get("answer", ""),
+                    language=answer_data.get("language", "javascript")
+                )
+                responses.append({
+                    "question_id": answer_data.get("question_id"),
+                    "answer": answer_data.get("answer"),
+                    "is_code": True,
+                    "evaluation": eval_result
+                })
+            else:
+                responses.append({
+                    "question_id": answer_data.get("question_id"),
+                    "answer": answer_data.get("answer")
+                })
+
+            interview.responses = responses
+            flag_modified(interview, "responses")
         
         if remaining_minutes <= 0 or answer_data.get("force_finish"):
             interview.status = "completed"

@@ -178,6 +178,11 @@ function ReportDetailPage() {
                 <span>{report.hire_recommendation}</span>
               </div>
               <p className="text-xs text-slate-400">Evaluated for {report.role}</p>
+              {report.detailed_feedback && (
+                <p className="text-xs text-slate-300 leading-relaxed pt-2 max-w-md">
+                  {report.detailed_feedback}
+                </p>
+              )}
             </div>
           </div>
 
@@ -259,22 +264,47 @@ function ReportDetailPage() {
         <div className="space-y-3">
           {(report.questions_feedback || []).map((item, idx) => {
             const isOpen = expandedQIndex === idx;
+            const verdict =
+              item.verdict ||
+              (item.score === 0
+                ? "Incorrect / Unanswered"
+                : item.score >= 78
+                ? "Correct"
+                : item.score >= 35
+                ? "Partially Correct"
+                : "Incorrect");
+            const verdictBadgeClass =
+              item.score >= 78
+                ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                : item.score >= 35
+                ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                : "bg-rose-500/15 text-rose-300 border-rose-500/30";
+            const scoreColorClass =
+              item.score >= 78 ? "text-emerald-400" : item.score >= 35 ? "text-amber-400" : "text-rose-400";
+
             return (
               <div key={idx} className="bg-slate-900/80 border border-slate-800 rounded-2xl overflow-hidden backdrop-blur-xl shadow-lg transition-all">
                 <button
                   onClick={() => setExpandedQIndex(isOpen ? null : idx)}
-                  className="w-full p-5 flex items-center justify-between text-left hover:bg-slate-800/40 transition-colors"
+                  className="w-full p-5 flex items-center justify-between text-left hover:bg-slate-800/40 transition-colors gap-4"
                 >
-                  <div className="flex items-center gap-4">
-                    <span className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-400 font-extrabold text-xs flex items-center justify-center border border-indigo-500/20">
+                  <div className="flex items-center gap-4 min-w-0">
+                    <span className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-400 font-extrabold text-xs flex items-center justify-center border border-indigo-500/20 shrink-0">
                       Q{idx + 1}
                     </span>
-                    <div>
+                    <div className="min-w-0">
                       <h3 className="font-bold text-white text-sm line-clamp-1">{item.question}</h3>
-                      <p className="text-xs text-slate-400 mt-0.5">Score: <strong className="text-emerald-400">{item.score}%</strong></p>
+                      <div className="flex flex-wrap items-center gap-2 mt-1">
+                        <p className="text-xs text-slate-400">
+                          Score: <strong className={scoreColorClass}>{item.score}%</strong>
+                        </p>
+                        <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold border ${verdictBadgeClass}`}>
+                          {verdict}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                  {isOpen ? <ChevronUp className="w-5 h-5 text-slate-400" /> : <ChevronDown className="w-5 h-5 text-slate-400" />}
+                  {isOpen ? <ChevronUp className="w-5 h-5 text-slate-400 shrink-0" /> : <ChevronDown className="w-5 h-5 text-slate-400 shrink-0" />}
                 </button>
 
                 {isOpen && (
@@ -319,6 +349,40 @@ function ReportDetailPage() {
                         </div>
                       )}
                     </div>
+
+                    {(item.what_was_wrong || item.why_it_was_wrong || item.how_to_improve) && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {(item.what_was_wrong || item.why_it_was_wrong) && (
+                          <div className="p-4 rounded-xl bg-rose-950/25 border border-rose-500/25 space-y-2">
+                            {item.what_was_wrong && (
+                              <div>
+                                <span className="text-[11px] font-bold text-rose-400 uppercase tracking-wider block mb-1">
+                                  What Was Wrong / Missing
+                                </span>
+                                <p className="text-xs text-rose-100/90 leading-relaxed">{item.what_was_wrong}</p>
+                              </div>
+                            )}
+                            {item.why_it_was_wrong && (
+                              <div className="pt-1 border-t border-rose-500/15">
+                                <span className="text-[11px] font-bold text-rose-300 uppercase tracking-wider block mb-1">
+                                  Why It Matters
+                                </span>
+                                <p className="text-xs text-slate-300 leading-relaxed">{item.why_it_was_wrong}</p>
+                              </div>
+                            )}
+                          </div>
+                        )}
+
+                        {item.how_to_improve && (
+                          <div className="p-4 rounded-xl bg-emerald-950/20 border border-emerald-500/25 space-y-1">
+                            <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider block mb-1">
+                              How to Improve
+                            </span>
+                            <p className="text-xs text-emerald-100/90 leading-relaxed">{item.how_to_improve}</p>
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                       <div>
